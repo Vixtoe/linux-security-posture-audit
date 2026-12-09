@@ -41,6 +41,7 @@ Raw reports: `reports/before.json`, `reports/after.json`.
 | Unique CVEs | 2,450 (31 Critical, 376 High, 1,143 Medium, 900 Low) |
 | Packages with findings | 113 |
 | Findings with a fixed version available | 0 |
+| Trivy status of all findings | `affected` (vulnerable, no fix published) |
 
 - All 407 Critical/High CVEs belong to one family: the Linux kernel packages (`bpftool`, `linux-headers-*`, `linux-libc-dev`, `linux-modules-*`, `linux-perf`, `linux-tools-*`). That family has 2,328 unique CVEs.
 - The other 104 packages have 354 findings (122 unique CVEs), all Medium or Low.
@@ -58,7 +59,7 @@ Summary: `reports/trivy_summary.md`.
 ## Design decisions
 
 - **Deduplicate by CVE, group by package family.** Trivy reports the same kernel CVE list once per package built from the kernel source (9 x 2,328). Triaging 21,306 raw findings is noise; 42 family-level tickets is actionable.
-- **Disposition driven by `FixedVersion`.** No fix available means *Risk accepted* with a 30-day review date and listed compensating controls. A fix available means *Patch*.
+- **Disposition driven by `FixedVersion`.** No fix available means *Risk accepted* with a 30-day review date and listed compensating controls. A fix available means status *Open* with a due date from the severity SLA (Critical 7 days, High 14, Medium and Low 30).
 - **Critical findings are accepted only with conditions.** The 31 Critical CVEs are all in the kernel family, have no fixed version at scan time, and sit behind passing compensating controls (firewall, key-only SSH, active fail2ban/auditd). The review date forces a re-check.
 - **Baseline updates vs. exceptions.** SUID binaries were added to the baseline only after confirming package ownership (`dpkg -S`). Anything unowned would stay a FAIL.
 
@@ -99,6 +100,8 @@ The full Trivy JSON (about 75 MB) is not in this repo; run step 2 to regenerate 
 
 ## Sample output
 
+Illustrative output showing a passing control and a drift-test `FAIL` on `CTRL-04`:
+
 ```text
 [PASS] CTRL-01  | HIGH   | SSH root login disabled
       Evidence: sshd effective setting: permitrootlogin=no
@@ -132,10 +135,11 @@ This lab covers a single VM. The same design extends to a fleet:
 - CIS-*inspired* baseline, not CIS-certified or compliant. The port and SUID baselines are tuned to this lab host.
 - Built and tested on one personal VM. "Risk accepted" is a lab decision; in a real environment it would need an accountable owner and approval.
 - Trivy ran with `--scanners vuln` on OS packages only (no misconfiguration, secret or license scanning, and no language-specific files were found).
-- Results reflect Ubuntu's security data at scan time, including the "no fixed version" status of the kernel CVEs.
+- Results reflect Ubuntu's security data at scan time (December 2026), including the "no fixed version" status of the kernel CVEs. Three sampled Critical kernel CVEs checked on the Ubuntu Security Tracker had been published on 30 November 2026 and were still being updated, so fix status may change. The 30-day review date and the planned re-scan cover this.
 
 ## Roadmap
 
+- Fix the lab VM's network stall and re-run the audit from a clean boot
 - Re-scan after the next kernel update and compare against this baseline
 - Run the audit and scan on a schedule with cron
 - Export tickets with JIRA-compatible column names (Summary, Description, Priority, Labels, Due Date)
