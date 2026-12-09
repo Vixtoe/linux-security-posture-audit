@@ -1,0 +1,21 @@
+# Byte-compiled / Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Large scanner dumps, logs, and temporary scratch files
+reports/trivy*.json
+reports/*.log
+tickets/*.bak
+*.tmp
+*.swp
+.DS_Store
+
+# Sensitive keys, credentials, and environment files
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+.env
