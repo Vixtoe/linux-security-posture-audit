@@ -1,81 +1,143 @@
 # Linux Security Posture Audit & Vulnerability Triage
 
-![Bash](https://img.shields.io/badge/Bash-script-4EAA25?logo=gnubash&logoColor=white)
+![Bash](https://img.shields.io/badge/Bash-audit-4EAA25?logo=gnubash&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
 ![Ubuntu](https://img.shields.io/badge/Ubuntu-26.04.1%20LTS-E95420?logo=ubuntu&logoColor=white)
+![Trivy](https://img.shields.io/badge/scanner-Trivy-1904DA)
 ![Controls](https://img.shields.io/badge/controls-13-blue)
 ![Baseline](https://img.shields.io/badge/baseline-CIS--inspired-informational)
-![Status](https://img.shields.io/badge/status-complete-brightgreen)
 
-## Overview
-A repeatable, version-controlled Linux security posture auditing and vulnerability triage workflow built and tested on an isolated Ubuntu 26.04.1 LTS lab VM (`sec-lab`) managed over SSH from macOS. It pairs a 13-control CIS-inspired host posture audit (`audit.sh`) with Trivy filesystem vulnerability scanning (`trivy fs`) and a Python queue builder (`scripts/build_queue.py`) that deduplicates CVEs by worst severity, groups packages sharing identical CVE sets into families, and merges posture audit tickets.
+A lab project on an Ubuntu 26.04.1 LTS VM that I own. A Bash script audits the host against 13 hardening controls, Trivy scans its installed packages for known vulnerabilities, and a Python script turns both results into a prioritized, owned remediation queue.
 
-> **Scope Note:** CIS-inspired lab baseline on an owned VM—not a certified CIS compliance assessment. Baselines and risk-acceptance entries reflect this lab environment.
+It mirrors a common security-operations workflow: onboard a scanner, audit Unix hardening, and turn raw findings into a prioritized ticket queue with a clear disposition for each item.
 
-## Controls (`CTRL-01`–`CTRL-13`)
-
-| ID | Control | Severity | Pass Condition |
-| :--- | :--- | :--- | :--- |
-| `CTRL-01` | SSH root login disabled | HIGH | Effective `permitrootlogin=no` |
-| `CTRL-02` | Unauthorized `sudo` group members | HIGH | Only expected admin account in `sudo` |
-| `CTRL-03` | Account password max age | MEDIUM | Interactive accounts (`UID >= 1000`) enforce `<= 90` days |
-| `CTRL-04` | World-writable files in `/var/tmp` | MEDIUM | None found |
-| `CTRL-05` | UFW host firewall enabled | MEDIUM | UFW status is `active` |
-| `CTRL-06` | Password min age & inactive lockout | LOW | `PASS_MIN_DAYS >= 1`, `INACTIVE` `0-30` |
-| `CTRL-07` | Unexpected listening TCP ports | MEDIUM | Ports match baseline (`22`, `53`) |
-| `CTRL-08` | SSH password authentication disabled | HIGH | Effective `passwordauthentication=no` |
-| `CTRL-09` | No empty-password accounts | CRITICAL | None in `/etc/shadow` |
-| `CTRL-10` | No `NOPASSWD` sudoers rules | HIGH | None in `/etc/sudoers*` |
-| `CTRL-11` | SUID binaries match baseline | MEDIUM | Only approved binaries on host baseline |
-| `CTRL-12` | `auditd` or `fail2ban` active | MEDIUM | At least one service active |
-| `CTRL-13` | `unattended-upgrades` enabled | MEDIUM | Installed, active, and enabled |
-
-## How to Run
-
-### 1. Posture Audit (`sec-lab`)
-```bash
-sudo ~/sec-audit/audit.sh --fix-suggestions
-sudo ~/sec-audit/audit.sh --format markdown --fix-suggestions
-```
-Exit code `0` = all controls pass; `1` = at least one `FAIL`.
-
-### 2. Trivy Filesystem Scan (`sec-lab`)
-```bash
-trivy fs / --scanners vuln --skip-dirs /proc,/sys,/dev,/run --format json -o ~/sec-audit/reports/trivy_report.json
-```
-
-### 3. Build Grouped Queue & Summary (`Mac`, in `~/linux-sec-triage`)
-```bash
-scp -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_sec_lab secadmin@<VM_IP>:/home/secadmin/sec-audit/reports/trivy_report.json reports/trivy_report.json
-python3 scripts/build_queue.py
+```text
+audit.sh ──> reports/before.json, after.json ──┐
+trivy fs ──> reports/trivy_report.json ────────┴─> scripts/build_queue.py ──> tickets/triage_queue.csv
 ```
 
 ## Results
 
-### Posture Hardening (`reports/before.json` vs. `reports/after.json`)
+### 1. Posture audit (before and after hardening)
 
-| Run | Controls | PASS | FAIL | Failing Controls |
-| :--- | :---: | :---: | :---: | :--- |
-| Before hardening | 13 | 10 | 3 | `CTRL-08`, `CTRL-11`, `CTRL-12` |
+| Run | Controls | PASS | FAIL | Failing controls |
+|---|---|---|---|---|
+| Before hardening | 13 | 10 | 3 | CTRL-08, CTRL-11, CTRL-12 |
 | After hardening | 13 | 13 | 0 | none |
 
-- **Remediations applied:** Disabled SSH password authentication (`CTRL-08`), enabled `fail2ban` and `auditd` (`CTRL-12`), and aligned SUID binaries with the host baseline (`CTRL-11`).
+Remediations applied:
 
-### Vulnerability Triage (`reports/trivy_report.json` -> `tickets/triage_queue.csv`)
-- **Raw findings:** `21,306` (`279` CRITICAL, `3,384` HIGH, `9,635` MEDIUM, `8,008` LOW)
-- **Deduplicated unique CVEs:** `2,450` (by worst severity per CVE)
-- **Packages & identical-CVE-set families:** `113` packages grouped into `42` families
-- **Final ticket queue (`tickets/triage_queue.csv`):** `45` tickets (`42` `Risk accepted` family tickets + `3` `Resolved` audit tickets for `CTRL-08`, `CTRL-11`, `CTRL-12`)
+- **CTRL-08:** disabled SSH password authentication after setting up key-based login
+- **CTRL-12:** enabled fail2ban and auditd
+- **CTRL-11:** removed the SUID bit from `fusermount3` and added the other flagged binaries to the baseline after confirming they are package-owned (`dpkg -S`)
 
-## What to Publish vs. Leave Out
+Raw reports: `reports/before.json`, `reports/after.json`.
 
-### Publish
-- `audit.sh`, `README.md`, `.gitignore`
-- `reports/before.json`, `reports/after.json`, `reports/trivy_summary.md`
-- `tickets/triage_queue.csv`
-- `scripts/build_queue.py` (plus updated triage scripts/tests)
-- `runbooks/trivy-runbook.md`, `docs/ssh-hardening-guide.md`
+### 2. Vulnerability scan (Trivy, installed OS packages)
 
-### Leave Out
-- `reports/trivy_report.json` (large raw scan dump, ignored in `.gitignore`)
-- `tickets/triage.db`, older ticket CSVs, `scripts/linux_audit.sh`, `scripts/__pycache__/`, and `docs/interview-architecture-guide.md`
+| | Count |
+|---|---|
+| Raw findings | 21,306 |
+| Unique CVEs | 2,450 (31 Critical, 376 High, 1,143 Medium, 900 Low) |
+| Packages with findings | 113 |
+| Findings with a fixed version available | 0 |
+
+- All 407 Critical/High CVEs belong to one family: the Linux kernel packages (`bpftool`, `linux-headers-*`, `linux-libc-dev`, `linux-modules-*`, `linux-perf`, `linux-tools-*`). That family has 2,328 unique CVEs.
+- The other 104 packages have 354 findings (122 unique CVEs), all Medium or Low.
+- The raw count is inflated: the same CVE list is reported once for every package built from the kernel source (9 packages x 2,328).
+
+Summary: `reports/trivy_summary.md`.
+
+### 3. Triage queue
+
+`scripts/build_queue.py` produces 45 tickets in `tickets/triage_queue.csv`:
+
+- **3 audit tickets** (CTRL-08, CTRL-11, CTRL-12), created from `before.json` and marked *Resolved* using `after.json`.
+- **42 vulnerability tickets**, one per family of packages that share an identical CVE set. Findings are deduplicated by CVE ID, and ticket severity is the worst in the family. The disposition comes from Trivy's `FixedVersion` field: with no fix available, tickets are *Risk accepted* with a 30-day review date. The kernel ticket also lists the compensating controls that pass in the audit (CTRL-05, CTRL-08, CTRL-12).
+
+## Design decisions
+
+- **Deduplicate by CVE, group by package family.** Trivy reports the same kernel CVE list once per package built from the kernel source (9 x 2,328). Triaging 21,306 raw findings is noise; 42 family-level tickets is actionable.
+- **Disposition driven by `FixedVersion`.** No fix available means *Risk accepted* with a 30-day review date and listed compensating controls. A fix available means *Patch*.
+- **Critical findings are accepted only with conditions.** The 31 Critical CVEs are all in the kernel family, have no fixed version at scan time, and sit behind passing compensating controls (firewall, key-only SSH, active fail2ban/auditd). The review date forces a re-check.
+- **Baseline updates vs. exceptions.** SUID binaries were added to the baseline only after confirming package ownership (`dpkg -S`). Anything unowned would stay a FAIL.
+
+## Quick start
+
+```bash
+# 1. Posture audit on the target host (needs root)
+sudo bash audit.sh --format markdown --fix-suggestions
+
+# 2. Vulnerability scan (Trivy installed from Aqua's apt repository)
+trivy fs / --scanners vuln --skip-dirs /proc,/sys,/dev,/run --format json -o reports/trivy_report.json
+
+# 3. Build the queue (reads reports/before.json, after.json, trivy_report.json)
+python3 scripts/build_queue.py
+```
+
+The full Trivy JSON (about 75 MB) is not in this repo; run step 2 to regenerate it.
+
+`audit.sh` exit codes: `0` = no FAIL, `1` = at least one FAIL, `2` = not run as root or bad arguments. WARN findings (CTRL-06, CTRL-07) are reported but do not change the exit code.
+
+## Controls
+
+| ID | Control | Severity | Pass condition |
+|---|---|---|---|
+| CTRL-01 | SSH root login disabled | HIGH | Effective `permitrootlogin=no` |
+| CTRL-02 | Unauthorized sudo group members | HIGH | Only the expected admin account in sudo |
+| CTRL-03 | Password max age | MEDIUM | Interactive accounts (UID >= 1000) enforce <= 90 days |
+| CTRL-04 | World-writable files in /var/tmp | MEDIUM | None found |
+| CTRL-05 | UFW firewall enabled | MEDIUM | UFW status is active |
+| CTRL-06 | Password min age and inactive lockout | LOW | `PASS_MIN_DAYS` >= 1, `INACTIVE` 0-30 |
+| CTRL-07 | Unexpected listening TCP ports | MEDIUM | Ports match baseline (22, 53) |
+| CTRL-08 | SSH password authentication disabled | HIGH | Effective `passwordauthentication=no` |
+| CTRL-09 | No empty-password accounts | CRITICAL | None in `/etc/shadow` |
+| CTRL-10 | No NOPASSWD sudoers rules | HIGH | None in `/etc/sudoers*` |
+| CTRL-11 | SUID binaries match baseline | MEDIUM | Only approved, package-owned binaries |
+| CTRL-12 | auditd or fail2ban active | MEDIUM | At least one running |
+| CTRL-13 | unattended-upgrades enabled | MEDIUM | Installed, active, enabled |
+
+## Sample output
+
+```text
+[PASS] CTRL-01  | HIGH   | SSH root login disabled
+      Evidence: sshd effective setting: permitrootlogin=no
+
+[FAIL] CTRL-04  | MEDIUM | No world-writable files in /var/tmp
+      Evidence: World-writable file(s) found: /var/tmp/drift_test/test_drift.txt
+      Fix:      sudo chmod 0640 /var/tmp/drift_test/test_drift.txt
+```
+
+## Repo layout
+
+```text
+audit.sh                     13-control Bash audit
+scripts/build_queue.py       builds the ticket queue from audit and Trivy JSON
+reports/                     before.json, after.json, trivy_summary.md
+tickets/triage_queue.csv     the 45-ticket queue
+runbooks/trivy-runbook.md    scanner install, scan and triage steps
+docs/ssh-hardening-guide.md  SSH hardening workflow
+```
+
+## Scaling beyond one host
+
+This lab covers a single VM. The same design extends to a fleet:
+
+- Run `audit.sh` over SSH or Ansible and collect the JSON output centrally.
+- Schedule `trivy fs` per host and diff each result against the previous baseline.
+- Import the ticket queue into a tracker such as JIRA, using its CSV import column names.
+
+## Limitations
+
+- CIS-*inspired* baseline, not CIS-certified or compliant. The port and SUID baselines are tuned to this lab host.
+- Built and tested on one personal VM. "Risk accepted" is a lab decision; in a real environment it would need an accountable owner and approval.
+- Trivy ran with `--scanners vuln` on OS packages only (no misconfiguration, secret or license scanning, and no language-specific files were found).
+- Results reflect Ubuntu's security data at scan time, including the "no fixed version" status of the kernel CVEs.
+
+## Roadmap
+
+- Re-scan after the next kernel update and compare against this baseline
+- Run the audit and scan on a schedule with cron
+- Export tickets with JIRA-compatible column names (Summary, Description, Priority, Labels, Due Date)
+- Add a one-page knowledge base article: "How to triage a kernel CVE flood"
+- More controls (auditd rules, kernel parameters, mount options)
